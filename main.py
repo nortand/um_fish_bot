@@ -14,6 +14,8 @@ log = logging.getLogger("um_fish_bot")
 from modules.menus import show_main_menu
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    log.info("/start from user_id=%s username=@%s", user.id, user.username)
     await show_main_menu(update, context, greeting=True)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -55,7 +57,14 @@ async def fallback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("Команда не распознана. Введите /start")
 
 async def on_startup(app: Application):
-    log.info("Bot started at %s", datetime.now(tz()))
+    log.info("Bot starting at %s", datetime.now(tz()))
+    # Принудительно отключаем старый webhook (если был), чтобы получать обновления через long polling
+    try:
+        await app.bot.delete_webhook(drop_pending_updates=True)
+        me = await app.bot.get_me()
+        log.info("Webhook removed. Bot: @%s (%s)", me.username, me.first_name)
+    except Exception as e:
+        log.warning("Не удалось удалить webhook: %s", e)
     # Запуск keep-alive веб-сервера
     try:
         from modules.keep_alive import start_server, start_self_ping
@@ -88,10 +97,10 @@ def main():
 
     app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
 
-    # Трекер для статистики (считает обновления)
+    # Трекер для статистики (считает обновления), не блокирует другие хендлеры
     try:
         from modules.keep_alive import track_update
-        app.add_handler(MessageHandler(filters.ALL, track_update), group=0)
+        app.add_handler(MessageHandler(filters.ALL, track_update, block=False), group=-1)
     except Exception:
         pass
 
