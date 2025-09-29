@@ -6,6 +6,31 @@ from config import tz
 
 Role = Literal["Рыбовод", "Продавец", "Администратор"]
 
+# ===== Helpers to work with Sheets headers robustly =====
+
+def _norm(s: str) -> str:
+    return (s or "").strip().lower()
+
+_HEADER_ALIASES: Dict[str, List[str]] = {
+    "id": ["id", "user id", "userid", "ид", "телеграм id"],
+    "username": ["username", "user name", "юзернейм", "ник", "никнейм"],
+    "name": ["имя", "name", "fio", "фио"],
+    "roles": ["роли", "роль", "roles", "role"],
+    "reg_date": ["дата регистрации", "регистрация", "registration date"],
+    "status": ["статус", "status"],
+    "last_activity": ["последняя активность", "last activity", "activity"],
+}
+
+def _header_index(headers: List[str], key: str) -> Optional[int]:
+    targets = _HEADER_ALIASES.get(key, [])
+    idx = None
+    for i, h in enumerate(headers):
+        hn = _norm(h)
+        if hn in targets:
+            idx = i
+            break
+    return idx
+
 def _normalize_id(val) -> Optional[str]:
     if val is None:
         return None
@@ -131,35 +156,56 @@ def _row_to_dict(headers: List[str], row: List[str]) -> Dict[str, Any]:
 
 
 def upsert_user(user_id: int, username: str | None, name: str | None, role: str | None = None, status: str | None = None) -> int:
-    """Создаёт/обновляет пользователя в листе "Пользователи". Возвращает индекс строки (1-based)."""
+    """Создаёт/обновляет пользователя в листе "Пользователи". Возвращает индекс строки (1-based).
+    Работает устойчиво к разным подписи заголовков (ID/Имя/Статус и т.п.)."""
     sh = get_spreadsheet()
     ws = sh.worksheet("Пользователи")
     rows = ws.get_all_values()
     if not rows:
         raise RuntimeError("Лист 'Пользователи' пуст или отсутствует шапка")
     headers = rows[0]
-    hm = _header_map(headers)
+    # Найдём индексы нужных колонок
+    idx_id = _header_index(headers, "id")
+    idx_username = _header_index(headers, "username")
+    idx_name = _header_index(headers, "name")
+    idx_roles = _header_index(headers, "roles")
+    idx_status = _header_index(headers, "status")
+    idx_reg = _header_index(headers, "reg_date")
+    idx_last = _header_index(headers, "last_activity")
+    # Ищем существующую строку по ID (если колонка ID есть)
     row_idx = None
     target = str(user_id)
-    for i, row in enumerate(rows[1:], start=2):
-        if _normalize_id(row[0] if row else None) == target:
-            row_idx = i
-            break
+    if idx_id is not None:
+        for i, row in enumerate(rows[1:], start=2):
+            cell = row[idx_id] if len(row) > idx_id else ""
+            if _normalize_id(cell) == target:
+                row_idx = i
+                break
     now = datetime.now(tz()).strftime("%Y-%m-%d %H:%M")
-    # Подготовим значения
-    current = _row_to_dict(headers, rows[row_idx-1]) if row_idx else {h: "" for h in headers}
-    current["ID"] = target
-    current["Username"] = (username or "")
-    current["Имя"] = (name or "")
+    # Текущая строка или новая заготовка
+    base = rows[row_idx-1] if row_idx else [""] * len(headers)
+    line = list(base) + [""] * max(0, len(headers) - len(base))
+
+    def set_cell(idx: Optional[int], val: str):
+        if idx is not None:
+            if idx >= len(line):
+                line.extend([""] * (idx - len(line) + 1))
+            line[idx] = val
+
+    set_cell(idx_id, target)
+    set_cell(idx_username, (username or ""))
+    set_cell(idx_name, (name or ""))
     if role is not None:
-        current["Роли"] = role
+        set_cell(idx_roles, role)
     if status is not None:
-        current["Статус"] = status
-    if not current.get("Дата регистрации"):
-        current["Дата регистрации"] = now
-    current["Последняя активность"] = now
-    # Сформируем линию по порядку заголовков
-    line = [current.get(h, "") for h in headers]
+        set_cell(idx_status, status)
+    # Если нет даты регистрации — проставим
+    if idx_reg is not None:
+        cur = base[idx_reg] if idx_reg < len(base) else ""
+        if not cur:
+            set_cell(idx_reg, now)
+    set_cell(idx_last, now)
+
     if row_idx:
         ws.update(f"A{row_idx}:{chr(64+len(headers))}{row_idx}", [line])
         return row_idx
@@ -211,14 +257,24 @@ def list_pending(limit: int = 10) -> List[Dict[str, Any]]:
     if not rows:
         return []
     headers = rows[0]
+    idx_status = _header_index(headers, "status")
+    idx_id = _header_index(headers, "id")
+    idx_username = _header_index(headers, "username")
+    idx_name = _header_index(headers, "name")
     out: List[Dict[str, Any]] = []
     for i, row in enumerate(rows[1:], start=2):
-        d = _row_to_dict(headers, row)
-        if (d.get("Статус", "").strip().lower() in ("заявка", "pending")):
-            d["row_index"] = i
+        st = (row[idx_status] if (idx_status is not None and len(row) > idx_status) else "")
+        if _norm(st) in ("заявка", "pending"):
+            d: Dict[str, Any] = {
+                "row_index": i,
+                "ID": row[idx_id] if (idx_id is not None and len(row) > idx_id) else "",
+                "Username": row[idx_username] if (idx_username is not None and len(row) > idx_username) else "",
+                "Имя": row[idx_name] if (idx_name is not None and len(row) > idx_name) else "",
+                "Статус": st,
+            }
             out.append(d)
-        if len(out) >= limit:
-            break
+            if len(out) >= limit:
+                break
     return out
 
 

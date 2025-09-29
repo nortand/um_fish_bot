@@ -5,7 +5,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandl
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from config import TELEGRAM_BOT_TOKEN, tz, SPREADSHEET_ID, REMINDER_HOURS, PORT
-from modules.auth import get_user_role, find_user_row
+from modules.auth import get_user_role, find_user_row, request_access
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("um_fish_bot")
@@ -16,6 +16,18 @@ from modules.menus import show_main_menu
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     log.info("/start from user_id=%s username=@%s", user.id, user.username)
+    # Если пользователь не зарегистрирован в листе — автоматически создадим заявку
+    role = None
+    try:
+        role = get_user_role(user.id)
+    except Exception:
+        role = None
+    if not role:
+        try:
+            request_access(user.id, user.username, (user.first_name or "") + (" " + user.last_name if user.last_name else ""))
+            log.info("Auto-request created for user_id=%s", user.id)
+        except Exception as e:
+            log.warning("Failed to auto-create request for user_id=%s: %s", user.id, e)
     await show_main_menu(update, context, greeting=True)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -122,9 +134,9 @@ def main():
     app.add_handler(CommandHandler("request_access", request_access_cmd))
     app.add_handler(CommandHandler("check_user", check_user))
 
-    # Кнопка "Главное меню"
+    # Кнопка "Главное меню" — не блокирует, обрабатывается после диалогов
     from telegram.ext import MessageHandler as _MH, filters as _filters
-    app.add_handler(_MH(_filters.Regex(r"^🏠 Главное меню$"), lambda u, c: show_main_menu(u, c)))
+    app.add_handler(_MH(_filters.Regex(r"^🏠 Главное меню$"), lambda u, c: show_main_menu(u, c), block=False), group=1)
 
     # Ручной триггер напоминания (только для администраторов)
     async def remind_water(update: Update, context: ContextTypes.DEFAULT_TYPE):
