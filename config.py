@@ -28,6 +28,16 @@ try:
 except Exception:
     REMINDER_HOURS = [9, 17]
 
+# Включение/выключение напоминаний (0/1, false/true)
+def _env_bool(name: str, default: str = "0") -> bool:
+    v = os.getenv(name, default)
+    if v is None:
+        return False
+    s = str(v).strip().lower()
+    return s in ("1", "true", "yes", "y", "on")
+
+REMINDERS_ENABLED = _env_bool("REMINDERS_ENABLED", "0")
+
 # Креденшлы к Google Sheets: либо из переменной со строкой JSON,
 # либо из файла, путь к которому указан в GOOGLE_SHEETS_CREDENTIALS_FILE
 _creds_json = os.getenv("GOOGLE_SHEETS_CREDENTIALS")

@@ -4,7 +4,7 @@ from telegram import Update, ReplyKeyboardMarkup
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters, ConversationHandler
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
-from config import TELEGRAM_BOT_TOKEN, tz, SPREADSHEET_ID, REMINDER_HOURS, PORT
+from config import TELEGRAM_BOT_TOKEN, tz, SPREADSHEET_ID, REMINDER_HOURS, REMINDERS_ENABLED, PORT
 from modules.auth import get_user_role, find_user_row, request_access
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -92,11 +92,14 @@ async def on_startup(app: Application):
             log.info("Sheets checked/initialized")
         except Exception as e:
             log.warning("Не удалось проверить/создать листы: %s", e)
-        # Планируем напоминания, если возможна работа с таблицей
+        # Планируем напоминания, если включены
         try:
-            from modules.reminders import setup_reminders
-            setup_reminders(app)
-            log.info("Reminders scheduled at hours: %s", REMINDER_HOURS)
+            if REMINDERS_ENABLED and REMINDER_HOURS:
+                from modules.reminders import setup_reminders
+                setup_reminders(app)
+                log.info("Reminders scheduled at hours: %s", REMINDER_HOURS)
+            else:
+                log.info("Reminders disabled (REMINDERS_ENABLED=%s or REMINDER_HOURS empty)", REMINDERS_ENABLED)
         except Exception as e:
             log.warning("Не удалось запустить напоминания: %s", e)
     else:
